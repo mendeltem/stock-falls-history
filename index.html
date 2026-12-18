@@ -25,6 +25,9 @@ h1 { font-size:26px; margin:0 0 4px; }
 .bar { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-bottom:10px; }
 .bar .chip { font:inherit; font-size:13px; padding:4px 10px; border-radius:20px; border:1px solid var(--line); background:#faf9f6; cursor:pointer; }
 .bar .chip:hover, .bar .chip.on { border-color:var(--acc); color:var(--acc); }
+#modes { margin:-6px 0 14px; }
+#modes .lab { font-size:13px; color:var(--dim); margin-right:2px; }
+#modes .chip.on { background:var(--acc); color:#fff; }
 .bar label { font-size:13px; color:var(--dim); margin-left:6px; cursor:pointer; }
 .legend { font-size:13px; color:var(--dim); display:flex; flex-wrap:wrap; gap:14px; margin-top:6px; }
 .sw { display:inline-block; width:14px; height:10px; border-radius:2px; vertical-align:middle; margin-right:5px; }
@@ -50,9 +53,10 @@ footer { color:var(--dim); font-size:12.5px; margin-top:22px; }
 <body>
 <main>
 <h1>Stock falls of 50 % or more</h1>
-<p class="sub">Six large US tech stocks, from their first trading day to today. Every time a stock lost half its value or more from an all-time high is shaded, together with how long it took to get back. Click a company, then a fall or a table row to zoom in.</p>
+<p class="sub">Six large US tech stocks, from their first trading day to today. Every time a stock lost half its value or more from an all-time high is shaded, together with how long it took to get back. Switch to "from any peak" to see every fall of 30, 40 or 50 %, also the ones that started below an old high. Click a company, then a fall or a table row to zoom in.</p>
 
 <div class="tabs" id="tabs"></div>
+<div class="bar" id="modes"></div>
 
 <div class="card"><div class="facts" id="facts"></div></div>
 
@@ -68,12 +72,12 @@ footer { color:var(--dim); font-size:12.5px; margin-top:22px; }
 </div>
 
 <div class="card">
-  <h2>Every fall of 50 % or more</h2>
+  <h2 id="h1t">Every fall of 50 % or more</h2>
   <div class="scroll"><table id="t1"></table></div>
-  <p class="note">Months are calendar months, rounded. A new fall can only start after a new all-time high. The highlighted row is the latest high up to the last close, whether or not it reached −50 %.</p>
+  <p class="note" id="n1"></p>
 </div>
 
-<div class="card">
+<div class="card" id="pecard">
   <h2>Valuation in the same falls (P/E)</h2>
   <div class="scroll"><table id="t2"></table></div>
   <p class="note">P/E = closing price ÷ diluted earnings per share of the last four quarters already filed at the SEC on that day. "n/a (before XBRL)": the SEC's machine-readable data starts around 2009. † from the 10-K quarterly tables (old NVIDIA table of 10.12.2026). * quarter known only from a later report, counted as public 45 days (10-Q) or 60 days (10-K) after quarter end.</p>
@@ -95,6 +99,32 @@ const dayOf = s => Math.round(Date.parse(s + 'T00:00:00Z') / MS);
 const fmt = v => v >= 100 ? v.toFixed(0) : v >= 1 ? v.toFixed(2) : v.toPrecision(3);
 
 let cur = null, view = null, logScale = true, showMa = true, maCache = {};
+let mode = 'ath', thr = 0.3, swingCache = {};
+const NOTE_ATH = 'Months are calendar months, rounded. A new fall can only start after a new all-time high. The highlighted row is the latest high up to the last close, whether or not it reached −50 %.';
+const months = d => Math.round(d / 30.44) || "<1";
+
+/* every fall of at least thr from any earlier peak (zig-zag): a fall starts when the price is thr below its peak;
+   it ends at its low once the price has climbed thr back up from that low (then a new peak is searched). */
+function swings(s, thr) {
+  const key = s.ticker + thr; if (swingCache[key]) return swingCache[key];
+  const D = s.day, C = s.close, out = []; let pk = 0, lo = 0, down = false, ath = 0, athAt = [];
+  for (let i = 0; i < C.length; i++) { ath = Math.max(ath, C[i]); athAt.push(ath); }
+  for (let i = 1; i < C.length; i++) {
+    if (!down) { if (C[i] > C[pk]) pk = i; else if (C[i] <= C[pk] * (1 - thr)) { down = true; lo = i; } }
+    else if (C[i] < C[lo]) lo = i;
+    else if (C[i] >= C[lo] * (1 + thr)) { out.push([pk, lo, false]); down = false; pk = i; }
+  }
+  if (down) out.push([pk, lo, true]);
+  const res = out.map(([a, b, open]) => {
+    let back = null; for (let j = b; j < C.length; j++) if (C[j] >= C[a]) { back = j; break; }
+    const fall = C[b] / C[a] - 1, gap = C[a] / athAt[a] - 1;
+    return { a: D[a], b: D[b], c: null, open, swing: true, back: back == null ? null : D[back],
+      f: { peak_iso: iso(D[a]), low_iso: iso(D[b]), peak_date: de(iso(D[a])), low_date: de(iso(D[b])), fall_raw: fall,
+           fall_pct: (fall * 100).toFixed(1), low_close_raw: C[b], peak_close_raw: C[a], ath_gap: gap } };
+  });
+  return (swingCache[key] = res);
+}
+
 
 function ma200(s) {
   if (maCache[s.ticker]) return maCache[s.ticker];
@@ -104,6 +134,7 @@ function ma200(s) {
 }
 
 function episodes(s) {   // shaded bands: closed falls, plus the current one if it reached -50 %
+  if (mode === 'swing') return swings(s, thr);
   const eps = s.falls.map(f => ({ f, a: dayOf(f.peak_iso), b: dayOf(f.low_iso), c: f.new_high_iso ? dayOf(f.new_high_iso) : null }));
   const c = s.current;
   if (c && c.fall_raw <= -0.5 && !eps.some(e => e.f.peak_iso === c.peak_iso))
@@ -119,14 +150,23 @@ STOCKS.forEach(s => {
   b.onclick = () => { location.hash = s.ticker; }; tabs.appendChild(b);
 });
 
+function modes() {
+  const el = document.getElementById('modes');
+  el.innerHTML = `<span class="lab">Count falls:</span><button class="chip${mode === 'ath' ? ' on' : ''}" data-m="ath">from an all-time high, 50 % or more</button>` +
+    `<span class="lab" style="margin-left:10px">from any peak:</span>` +
+    [0.3, 0.4, 0.5].map(v => `<button class="chip${mode === 'swing' && thr === v ? ' on' : ''}" data-m="swing" data-v="${v}">${v * 100} % or more</button>`).join('');
+  el.querySelectorAll('.chip').forEach(b => b.onclick = () => { mode = b.dataset.m; if (b.dataset.v) thr = +b.dataset.v; show(cur.ticker); });
+}
+
 function show(t) {
   cur = STOCKS.find(s => s.ticker === t) || STOCKS[0];
   tabs.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.t === cur.ticker));
-  view = null; facts(); bar(); tables(); draw();
+  view = null; modes(); facts(); bar(); tables(); draw();
   document.getElementById('last').textContent = de(cur.last_close_day);
 }
 
 function facts() {
+  if (mode === 'swing') return factsSwing();
   const s = cur, c = s.current, eps = episodes(s);
   const closed = s.falls.filter(f => f.new_high_iso);
   const longest = closed.reduce((m, f) => f.peak_to_new_high_months > (m ? m.peak_to_new_high_months : -1) ? f : m, null);
@@ -141,10 +181,23 @@ function facts() {
   document.getElementById('facts').innerHTML = items.map(([v, l]) => `<div class="fact"><b>${v}</b><span>${l}</span></div>`).join('');
 }
 
+function factsSwing() {
+  const s = cur, c = s.current, sw = episodes(s), p = thr * 100;
+  const below = sw.filter(e => e.f.ath_gap < -0.005).length;
+  const deepest = sw.reduce((m, e) => (!m || e.f.fall_raw < m.f.fall_raw ? e : m), null);
+  const items = [
+    [sw.length + (sw.some(e => e.open) ? ' (1 open)' : ''), `falls of ${p} % or more from any peak since ` + s.first_day.slice(0, 4)],
+    [below, 'of them started below an older all-time high'],
+    [deepest ? deepest.f.fall_pct + ' %' : '–', 'deepest single fall' + (deepest ? ' (' + deepest.f.peak_iso.slice(0, 4) + ')' : '')],
+    [(c.drawdown_now_pct > -0.05 ? '0' : c.drawdown_now_pct) + ' %', 'now below the all-time high of ' + c.peak_date],
+  ];
+  document.getElementById('facts').innerHTML = items.map(([v, l]) => `<div class="fact"><b>${v}</b><span>${l}</span></div>`).join('');
+}
+
 function bar() {
   const el = document.getElementById('bar');
   el.innerHTML = `<button class="chip on" data-z="all">Whole history</button>` +
-    episodes(cur).map((e, i) => `<button class="chip" data-z="${i}">${e.f.peak_iso.slice(0, 4)}: ${e.f.fall_pct} %${e.open ? ' (open)' : ''}</button>`).join('') +
+    (mode === 'swing' ? '' : episodes(cur).map((e, i) => `<button class="chip" data-z="${i}">${e.f.peak_iso.slice(0, 4)}: ${e.f.fall_pct} %${e.open ? ' (open)' : ''}</button>`).join('')) +
     `<label><input type="checkbox" id="lg" ${logScale ? 'checked' : ''}> log scale</label>` +
     `<label><input type="checkbox" id="ma" ${showMa ? 'checked' : ''}> 200-day average</label>`;
   el.querySelectorAll('.chip').forEach(b => b.onclick = () => zoom(b.dataset.z));
@@ -156,7 +209,7 @@ function zoom(z) {
   const eps = episodes(cur);
   if (z === 'all') view = null;
   else {
-    const e = eps[+z], end = e.c || cur.day[cur.day.length - 1];
+    const e = eps[+z], end = e.swing ? Math.min(e.back || e.b + 365, e.b + 3 * 365) : (e.c || cur.day[cur.day.length - 1]);
     const pad = Math.max(90, (end - e.a) * 0.12);
     view = [e.a - pad, Math.min(end + pad, cur.day[cur.day.length - 1] + 30)];
   }
@@ -167,6 +220,12 @@ function zoom(z) {
 
 /* ---------- tables ---------- */
 function tables() {
+  document.getElementById('pecard').style.display = mode === 'swing' ? 'none' : '';
+  document.getElementById('h1t').textContent = mode === 'swing' ? `Every fall of ${thr * 100} % or more from any peak` : 'Every fall of 50 % or more';
+  document.getElementById('n1').textContent = mode === 'swing'
+    ? `A fall starts at a peak and is counted once the price is ${thr * 100} % below it; it ends at its low once the price has climbed ${thr * 100} % back up from there. "Below all-time high" = how far the peak itself was under the highest close so far (0 = the peak was an all-time high). "Back at the peak" = first close at or above the peak price. Months are calendar months, rounded.`
+    : NOTE_ATH;
+  if (mode === 'swing') return tableSwing();
   const eps = episodes(cur), c = cur.current;
   const rows1 = eps.map((e, i) => {
     const f = e.f;
@@ -192,6 +251,17 @@ function tables() {
       document.getElementById('wrap').scrollIntoView({ behavior: 'smooth', block: 'center' }); }
     else zoom(z);
   });
+}
+
+function tableSwing() {
+  const sw = episodes(cur);
+  document.getElementById('t1').innerHTML = `<thead><tr><th>Peak</th><th>Peak price</th><th>Low</th><th>Low price</th><th>Fall</th><th>Fall lasted</th>
+    <th>Peak below all-time high</th><th>Back at the peak</th><th>Peak → back</th></tr></thead><tbody>` +
+    sw.map((e, i) => `<tr data-z="${i}"${e.open ? ' class="now"' : ''}><td>${e.f.peak_date}</td><td>$${fmt(e.f.peak_close_raw)}</td><td>${e.f.low_date}${e.open ? ' (so far)' : ''}</td>
+      <td>$${fmt(e.f.low_close_raw)}</td><td class="neg">${e.f.fall_pct} %</td><td>${months(e.b - e.a)} mo</td>
+      <td>${e.f.ath_gap < -0.005 ? (e.f.ath_gap * 100).toFixed(0) + ' %' : '0 (all-time high)'}</td>
+      <td>${e.back ? de(iso(e.back)) : 'not yet'}</td><td>${e.back ? months(e.back - e.a) + ' mo' : '–'}</td></tr>`).join('') + '</tbody>';
+  document.querySelectorAll('#t1 tbody tr').forEach(r => r.onclick = () => zoom(r.dataset.z));
 }
 
 /* ---------- chart ---------- */
@@ -220,8 +290,8 @@ function draw() {
   // bands
   episodes(s).forEach(e => {
     const end = e.c || s.day[s.day.length - 1];
-    g.fillStyle = e.open ? 'rgba(142,44,138,.16)' : 'rgba(233,162,59,.16)';
-    g.fillRect(X(e.b), T, X(end) - X(e.b), H - T - B);
+    if (!e.swing) { g.fillStyle = e.open ? 'rgba(142,44,138,.16)' : 'rgba(233,162,59,.16)';
+      g.fillRect(X(e.b), T, X(end) - X(e.b), H - T - B); }
     g.fillStyle = e.open ? 'rgba(142,44,138,.28)' : 'rgba(200,66,59,.24)';
     g.fillRect(X(e.a), T, Math.max(1, X(e.b) - X(e.a)), H - T - B);
   });

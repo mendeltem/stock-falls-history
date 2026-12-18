@@ -10,6 +10,9 @@ from the first trading day, with every fall of 50 % or more from an all-time hig
 - **Valuation in the same falls:** P/E at the peak, the low and the new high, and whether earnings rose or fell
   after the low.
 
+A switch shows instead every fall of 30, 40 or 50 % from any earlier peak, also those that started below an old
+high (a fall ends once the price has climbed the same percentage back up from its low).
+
 Click a company, then a fall or a table row to zoom in; double-click the chart to see the whole history again.
 
 ## How it is measured
