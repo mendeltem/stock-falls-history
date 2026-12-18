@@ -1,0 +1,33 @@
+# Stock falls of 50 % or more
+
+**➜ [Open the page](https://mendeltem.github.io/stock-falls-history/)**
+
+One page, six large US tech stocks (NVIDIA, Microsoft, Alphabet, Apple, Meta, Amazon). For each, the price history
+from the first trading day, with every fall of 50 % or more from an all-time high shaded, and two tables:
+
+- **Every fall of 50 % or more:** peak, low, size of the fall, how long it lasted, when the old high was reached
+  again, and the longest stretch below the 200-day average.
+- **Valuation in the same falls:** P/E at the peak, the low and the new high, and whether earnings rose or fell
+  after the low.
+
+Click a company, then a fall or a table row to zoom in; double-click the chart to see the whole history again.
+
+## How it is measured
+
+- Prices: Yahoo Finance daily closes, split-adjusted (not dividend-adjusted). Data up to the date shown on the page.
+- A fall starts at an all-time closing high; a new fall can only start after a new all-time high.
+- Months are calendar months, rounded.
+- P/E = closing price ÷ diluted earnings per share of the last four quarters already filed at the SEC on that day
+  (SEC EDGAR XBRL). The machine-readable SEC data starts around 2009; earlier P/E values are marked n/a, except
+  NVIDIA's, which come from the quarterly tables of its 10-K reports (marked †).
+
+What the data shows, not a forecast. Not investment advice.
+
+## Files
+
+- `index.html` – the whole page, data included; works offline (download and double-click).
+- `page_template.html`, `build_page.py` – the page is built from the template and the data tables:
+  `python build_page.py <data_folder>`.
+
+© 2026 Uchralt Temuulen. Page and code: CC BY-NC 4.0 (non-commercial use with attribution).
+Price data © its providers, shown here for non-commercial information only.
