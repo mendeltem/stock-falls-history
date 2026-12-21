@@ -13,7 +13,18 @@ from the first trading day, with every fall of 50 % or more from an all-time hig
 A switch shows instead every fall of 30, 40 or 50 % from any earlier peak, also those that started below an old
 high (a fall ends once the price has climbed the same percentage back up from its low).
 
-Click a company, then a fall or a table row to zoom in; double-click the chart to see the whole history again.
+Click a company, then a fall or a table row to zoom in. The chart also zooms and moves freely, as on a stock
+chart:
+
+- **Zoom:** mouse wheel or pinch around the pointer, the + and − buttons, or a period button (1M, 3M, 6M, YTD,
+  1Y, 2Y, 5Y, 10Y, Max).
+- **Move:** drag the chart, or scroll sideways.
+- **Strip below the chart:** the whole history at a glance; drag the window to move it, drag its edges to resize
+  it, or drag across the strip to pick a period.
+- **Keys** (chart focused): ← → move, + − zoom, 0 or Esc for the whole history. Double-click the chart for the
+  whole history too.
+- Zoomed in close, every trading day is a dot; hovering or tapping shows the exact close, the day's change, the
+  distance below the high so far and from the 200-day average. Nothing is thinned out: every stored close is drawn.
 
 ## How it is measured
 

@@ -33,6 +33,16 @@ h1 { font-size:26px; margin:0 0 4px; }
 .sw { display:inline-block; width:14px; height:10px; border-radius:2px; vertical-align:middle; margin-right:5px; }
 #wrap { position:relative; }
 canvas { width:100%; height:430px; display:block; cursor:crosshair; }
+#c { touch-action:pan-y; }
+#c.drag { cursor:grabbing; }
+#nav { width:100%; height:54px; display:block; margin-top:8px; touch-action:pan-y; cursor:crosshair; }
+#xh { position:absolute; top:12px; bottom:28px; width:1px; background:rgba(29,35,48,.35); pointer-events:none; display:none; }
+#dot { position:absolute; width:9px; height:9px; margin:-4.5px 0 0 -4.5px; border-radius:50%; background:#1f5fa8;
+  box-shadow:0 0 0 2px #fff; pointer-events:none; display:none; }
+.zbar .lab { font-size:13px; color:var(--dim); }
+.zbar .chip.zb { font-weight:700; min-width:32px; }
+.zbar .rinfo { font-size:13px; color:var(--dim); margin-left:auto; }
+.hint { margin:6px 0 0; }
 #tip { position:absolute; pointer-events:none; background:rgba(29,35,48,.92); color:#fff; font-size:12px; padding:6px 8px;
   border-radius:6px; display:none; white-space:nowrap; }
 h2 { font-size:17px; margin:2px 0 10px; }
@@ -53,7 +63,7 @@ footer { color:var(--dim); font-size:12.5px; margin-top:22px; }
 <body>
 <main>
 <h1>Stock falls of 50 % or more</h1>
-<p class="sub">Six large US tech stocks, from their first trading day to today. Every time a stock lost half its value or more from an all-time high is shaded, together with how long it took to get back. Switch to "from any peak" to see every fall of 30, 40 or 50 %, also the ones that started below an old high. Click a company, then a fall or a table row to zoom in.</p>
+<p class="sub">Six large US tech stocks, from their first trading day to today. Every time a stock lost half its value or more from an all-time high is shaded, together with how long it took to get back. Switch to "from any peak" to see every fall of 30, 40 or 50 %, also the ones that started below an old high. Click a company, then a fall or a table row to zoom in, or zoom and move freely as on a stock chart: mouse wheel or pinch to zoom, drag to move.</p>
 
 <div class="tabs" id="tabs"></div>
 <div class="bar" id="modes"></div>
@@ -62,12 +72,22 @@ footer { color:var(--dim); font-size:12.5px; margin-top:22px; }
 
 <div class="card">
   <div class="bar" id="bar"></div>
-  <div id="wrap"><canvas id="c"></canvas><div id="tip"></div></div>
+  <div class="bar zbar" id="zbar">
+    <span class="lab">Zoom:</span>
+    <button class="chip rng" data-r="1M">1M</button><button class="chip rng" data-r="3M">3M</button><button class="chip rng" data-r="6M">6M</button><button class="chip rng" data-r="YTD">YTD</button><button class="chip rng" data-r="1Y">1Y</button><button class="chip rng" data-r="2Y">2Y</button><button class="chip rng" data-r="5Y">5Y</button><button class="chip rng" data-r="10Y">10Y</button><button class="chip rng on" data-r="Max">Max</button>
+    <button class="chip zb" id="zin" title="Zoom in" aria-label="Zoom in">+</button><button class="chip zb" id="zout" title="Zoom out" aria-label="Zoom out">−</button>
+    <span class="rinfo" id="rinfo"></span>
+  </div>
+  <div id="wrap"><canvas id="c" tabindex="0" aria-label="Price chart. Mouse wheel or pinch zooms, dragging moves through time; with the chart focused, arrow keys move, plus and minus zoom, 0 shows the whole history."></canvas><div id="xh"></div><div id="dot"></div><div id="tip"></div></div>
+  <canvas id="nav" aria-label="Overview of the whole history. Drag the window to move it, drag its edges to resize it, or drag across the strip to pick a period."></canvas>
+  <p class="note hint">Zoom with the mouse wheel, a pinch, the + and − buttons or a period button. Move by dragging the chart, or drag the window in the strip below; drag its edges to resize it, or drag across the strip to pick a period. Double-click the chart or press Max for the whole history. Zoomed in close, every trading day is a dot.</p>
   <div class="legend">
     <span><span class="sw" style="background:rgba(200,66,59,.30)"></span>fall: peak to low</span>
     <span><span class="sw" style="background:rgba(233,162,59,.22)"></span>recovery: low to new high</span>
     <span><span class="sw" style="background:rgba(142,44,138,.22)"></span>current fall, not recovered</span>
     <span><span class="sw" style="background:#9aa3b2;height:2px"></span>200-day average</span>
+    <span><span style="color:#c8423b">●</span> low of a fall</span>
+    <span><span style="color:#c8423b">▼</span> peak where a fall started (shown when zoomed in)</span>
   </div>
 </div>
 
@@ -161,7 +181,7 @@ function modes() {
 function show(t) {
   cur = STOCKS.find(s => s.ticker === t) || STOCKS[0];
   tabs.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.t === cur.ticker));
-  view = null; modes(); facts(); bar(); tables(); draw();
+  modes(); facts(); bar(); tables(); setView(null);
   document.getElementById('last').textContent = de(cur.last_close_day);
 }
 
@@ -206,16 +226,11 @@ function bar() {
 }
 
 function zoom(z) {
-  const eps = episodes(cur);
-  if (z === 'all') view = null;
-  else {
-    const e = eps[+z], end = e.swing ? Math.min(e.back || e.b + 365, e.b + 3 * 365) : (e.c || cur.day[cur.day.length - 1]);
-    const pad = Math.max(90, (end - e.a) * 0.12);
-    view = [e.a - pad, Math.min(end + pad, cur.day[cur.day.length - 1] + 30)];
-  }
-  document.querySelectorAll('#bar .chip').forEach(b => b.classList.toggle('on', b.dataset.z === String(z)));
-  draw();
-  if (z !== 'all') document.getElementById('wrap').scrollIntoView({ behavior: 'smooth', block: 'center' });
+  if (z === 'all') return setView(null);
+  const e = episodes(cur)[+z], end = e.swing ? Math.min(e.back || e.b + 365, e.b + 3 * 365) : (e.c || cur.day[cur.day.length - 1]);
+  const pad = Math.max(90, (end - e.a) * 0.12);
+  setView([e.a - pad, Math.min(end + pad, cur.day[cur.day.length - 1] + 30)], 'z' + z);
+  document.getElementById('wrap').scrollIntoView({ behavior: 'smooth', block: 'center' });
 }
 
 /* ---------- tables ---------- */
@@ -247,7 +262,7 @@ function tables() {
       <td>${f.pe_third}${f.pe_third_means === 'P/E at the latest close' ? ' (last close)' : ''}</td><td>${f.eps_peak_to_low ?? '–'}</td><td>${f.earnings_after_low ?? (open ? 'not known yet' : '–')}</td></tr>`).join('') + '</tbody>';
   document.querySelectorAll('#t1 tbody tr, #t2 tbody tr').forEach(r => r.onclick = () => {
     const z = r.dataset.z;
-    if (z === 'cur') { const a = dayOf(c.peak_iso); view = [a - 120, cur.day[cur.day.length - 1] + 30]; draw();
+    if (z === 'cur') { const a = dayOf(c.peak_iso); setView([a - 120, cur.day[cur.day.length - 1] + 30]);
       document.getElementById('wrap').scrollIntoView({ behavior: 'smooth', block: 'center' }); }
     else zoom(z);
   });
@@ -265,104 +280,322 @@ function tableSwing() {
 }
 
 /* ---------- chart ---------- */
-const cv = document.getElementById('c'), tip = document.getElementById('tip');
-let geo = null;
+const cv = document.getElementById('c'), tip = document.getElementById('tip'), nav = document.getElementById('nav');
+const xh = document.getElementById('xh'), dot = document.getElementById('dot');
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const PL = 58, PR = 14, PT = 12, PB = 28;     // plot margins in px
+const EDGE = 30, MIN_SPAN = 10;                 // days of empty room allowed at either end; shortest window in days
+const RANGES = { '1M': 30.44, '3M': 91.31, '6M': 182.6, '1Y': 365.25, '2Y': 730.5, '5Y': 1826.2, '10Y': 3652.5 };
+let geo = null, navGeo = null, frame = 0, lastHover = null;
+
+const firstDay = () => cur.day[0], lastDay = () => cur.day[cur.day.length - 1];
+const curView = () => view || [firstDay(), lastDay()];
+const fmtP = v => v >= 1 ? v.toFixed(2) : String(+v.toPrecision(5));     // the stored price in full
+const pct = v => (v >= 0 ? '+' : '') + (v * 100).toFixed(1) + ' %';
+function lowerBound(a, x) { let lo = 0, hi = a.length; while (lo < hi) { const m = (lo + hi) >> 1; a[m] < x ? (lo = m + 1) : (hi = m); } return lo; }
+function athOf(s) { if (!s.ath) { let m = 0; s.ath = s.close.map(v => (m = Math.max(m, v))); } return s.ath; }
+
+/* the visible window [first day, last day]; null = the whole history */
+function clampView(v) {
+  const span = Math.max(v[1] - v[0], MIN_SPAN);
+  if (span >= lastDay() - firstDay()) return null;
+  const room = Math.min(EDGE, span * 0.3);      // never scroll so far that the window is empty
+  let a = (v[0] + v[1]) / 2 - span / 2;
+  a = Math.min(Math.max(a, firstDay() - room), lastDay() + room - span);
+  return [a, a + span];
+}
+function setView(v, on) {   // on = the button that set it ('z3', 'r6M'); a free zoom lights no button
+  view = v ? clampView(v) : null;
+  document.querySelectorAll('#bar .chip').forEach(b => b.classList.toggle('on', view ? on === 'z' + b.dataset.z : b.dataset.z === 'all'));
+  document.querySelectorAll('#zbar .rng').forEach(b => b.classList.toggle('on', view ? on === 'r' + b.dataset.r : b.dataset.r === 'Max'));
+  redraw();
+}
+function redraw() { if (!frame) frame = requestAnimationFrame(() => { frame = 0; draw(); }); }
+function zoomAt(f, d) { const [a, b] = curView(); setView([d - (d - a) * f, d + (b - d) * f]); }
+function dayAt(clientX) {
+  const r = cv.getBoundingClientRect(), [a, b] = curView();
+  return a + Math.min(1, Math.max(0, (clientX - r.left - PL) / (r.width - PL - PR))) * (b - a);
+}
+function range(r) {
+  if (r === 'Max') return setView(null);
+  const n = lastDay(), len = r === 'YTD' ? n - Date.UTC(new Date(n * MS).getUTCFullYear(), 0, 1) / MS + 1 : RANGES[r];
+  setView([n - len, n + Math.max(1, len * 0.02)], 'r' + r);
+}
+document.querySelectorAll('#zbar .rng').forEach(b => b.onclick = () => range(b.dataset.r));
+document.getElementById('zin').onclick = () => { const [a, b] = curView(); zoomAt(0.6, view ? (a + b) / 2 : b); };
+document.getElementById('zout').onclick = () => { const [a, b] = curView(); zoomAt(1 / 0.6, (a + b) / 2); };
+
+/* time axis: days, weeks, months or years, whichever gives at most maxN labels */
+function xTicks(x0, x1, maxN) {
+  const span = x1 - x0, out = [], push = (d, label) => { if (d >= x0 && d <= x1) out.push([d, label]); };
+  const units = [[1, 'd'], [2, 'd'], [7, 'w'], [14, 'w'], [1, 'm'], [2, 'm'], [3, 'm'], [6, 'm'], [1, 'y'], [2, 'y'], [5, 'y'], [10, 'y'], [20, 'y']];
+  const [n, u] = units.find(([n, u]) => span / (n * (u === 'y' ? 365.25 : u === 'm' ? 30.44 : 1)) <= maxN) || [50, 'y'];
+  if (u === 'd' || u === 'w') {
+    let year = null;
+    for (let d = Math.ceil(x0); d <= x1; d++) {
+      if (u === 'w' ? (d + 3) % 7 !== 0 || (n === 14 && Math.floor((d + 3) / 7) % 2) : d % n) continue;   // weeks start on Mondays
+      const t = new Date(d * MS), y = t.getUTCFullYear();
+      push(d, t.getUTCDate() + ' ' + MON[t.getUTCMonth()] + (year !== null && y !== year ? ' ' + y : ''));
+      year = y;
+    }
+  } else if (u === 'm') {
+    const t0 = new Date(x0 * MS); let y = t0.getUTCFullYear(), m = t0.getUTCMonth(), firstLabel = true;
+    for (;;) {
+      const d = Date.UTC(y, m, 1) / MS; if (d > x1) break;
+      if (m % n === 0 && d >= x0) { push(d, m === 0 ? String(y) : MON[m] + (firstLabel ? ' ' + y : '')); firstLabel = false; }
+      if (++m === 12) { m = 0; y++; }
+    }
+  } else {
+    for (let y = new Date(x0 * MS).getUTCFullYear(); y <= new Date(x1 * MS).getUTCFullYear() + 1; y++) if (y % n === 0) push(Date.UTC(y, 0, 1) / MS, String(y));
+  }
+  return out;
+}
 
 function draw() {
   const s = cur, dpr = window.devicePixelRatio || 1;
-  const W = cv.clientWidth, H = cv.clientHeight;
+  const W = cv.clientWidth, H = cv.clientHeight, L = PL, R = PR, T = PT, B = PB, PW = W - L - R, PH = H - T - B;
   cv.width = W * dpr; cv.height = H * dpr;
   const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
-  const L = 58, R = 14, T = 12, B = 28;
-  const x0 = view ? view[0] : s.day[0], x1 = view ? view[1] : s.day[s.day.length - 1];
-  let i0 = 0, i1 = s.day.length - 1;
-  while (i0 < i1 && s.day[i0] < x0) i0++;
-  while (i1 > i0 && s.day[i1] > x1) i1--;
+  const [x0, x1] = curView(), n = s.day.length;
+  const j0 = Math.min(lowerBound(s.day, x0), n - 1), j1 = Math.max(lowerBound(s.day, x1 + 1e-9) - 1, j0);   // visible days
+  const i0 = Math.max(0, j0 - 1), i1 = Math.min(n - 1, j1 + 1);    // one more each side, so the line runs to the edge
   let lo = Infinity, hi = -Infinity;
-  for (let i = i0; i <= i1; i++) { lo = Math.min(lo, s.close[i]); hi = Math.max(hi, s.close[i]); }
+  for (let i = j0; i <= j1; i++) { lo = Math.min(lo, s.close[i]); hi = Math.max(hi, s.close[i]); }
   const tf = v => logScale ? Math.log10(v) : v;
-  let y0 = tf(lo), y1 = tf(hi); const padY = (y1 - y0) * 0.06 || 1; y0 -= padY; y1 += padY;
+  let y0 = tf(lo), y1 = tf(hi); const padY = (y1 - y0) * 0.08 || (logScale ? 0.01 : hi * 0.01); y0 -= padY; y1 += padY;
   if (!logScale) y0 = Math.max(0, y0);
-  const X = d => L + (d - x0) / (x1 - x0) * (W - L - R);
-  const Y = v => T + (1 - (tf(v) - y0) / (y1 - y0)) * (H - T - B);
-  geo = { X, Y, x0, x1, L, R, W, i0, i1 };
+  const X = d => L + (d - x0) / (x1 - x0) * PW;
+  const Y = v => T + (1 - (tf(v) - y0) / (y1 - y0)) * PH;
+  geo = { X, Y, x0, x1, L, R, T, B, W, H, j0, j1 };
+  const pxDay = PW / (x1 - x0), eps = episodes(s);
 
-  // bands
-  episodes(s).forEach(e => {
-    const end = e.c || s.day[s.day.length - 1];
-    if (!e.swing) { g.fillStyle = e.open ? 'rgba(142,44,138,.16)' : 'rgba(233,162,59,.16)';
-      g.fillRect(X(e.b), T, X(end) - X(e.b), H - T - B); }
-    g.fillStyle = e.open ? 'rgba(142,44,138,.28)' : 'rgba(200,66,59,.24)';
-    g.fillRect(X(e.a), T, Math.max(1, X(e.b) - X(e.a)), H - T - B);
-  });
-
-  // grid + y labels
-  g.strokeStyle = '#ecebe6'; g.fillStyle = '#667085'; g.font = '12px system-ui, sans-serif'; g.lineWidth = 1;
-  let ticks = [];
+  // y ticks: 1-2-5 steps on the log axis, even steps otherwise
+  let yl = [];
   if (logScale) {
+    let ticks = [];
     for (let p = Math.floor(y0); p <= Math.ceil(y1); p++) [1, 2, 5].forEach(m => { const v = m * 10 ** p; if (tf(v) >= y0 && tf(v) <= y1) ticks.push(v); });
     if (ticks.length > 9) ticks = ticks.filter(v => Math.abs(Math.log10(v) - Math.round(Math.log10(v))) < 1e-9);
+    if (ticks.length >= 3) yl = ticks.map(v => [v, fmt(v)]);
   }
-  if (!logScale || ticks.length < 3) {   // linear axis, or a short zoom on the log axis: plain even steps
-    ticks = []; const a = logScale ? 10 ** y0 : y0, z = logScale ? 10 ** y1 : y1, step = niceStep((z - a) / 6);
-    for (let v = Math.ceil(a / step) * step; v <= z; v += step) ticks.push(v);
+  if (!yl.length) {
+    const a = logScale ? 10 ** y0 : y0, z = logScale ? 10 ** y1 : y1, step = niceStep((z - a) / 6);
+    const dec = Math.max(0, Math.ceil(-Math.log10(step) - 1e-9));
+    for (let k = Math.ceil(a / step); k * step <= z; k++) yl.push([k * step, (k * step).toFixed(dec)]);
   }
-  g.textAlign = 'right'; g.textBaseline = 'middle';
-  ticks.forEach(v => { const y = Y(v); g.beginPath(); g.moveTo(L, y); g.lineTo(W - R, y); g.stroke(); g.fillText('$' + fmt(v), L - 6, y); });
+  const xt = xTicks(x0, x1, Math.max(3, Math.floor(PW / 80)));
 
-  // x labels: years
-  g.textAlign = 'center'; g.textBaseline = 'top';
-  const y0y = new Date(x0 * MS).getUTCFullYear(), y1y = new Date(x1 * MS).getUTCFullYear();
-  const span = y1y - y0y, every = span > 30 ? 5 : span > 14 ? 2 : 1;
-  for (let y = y0y; y <= y1y + 1; y++) {
-    const d = Date.UTC(y, 0, 1) / MS; if (d < x0 || d > x1 || y % every) continue;
-    g.strokeStyle = '#f2f1ec'; g.beginPath(); g.moveTo(X(d), T); g.lineTo(X(d), H - B); g.stroke(); g.fillText(y, X(d), H - B + 6);
-  }
-  if (span < 2) {   // short zoom: month marks
-    for (let d = Math.ceil(x0); d <= x1; d += 1) { const t = new Date(d * MS); if (t.getUTCDate() === 1 && t.getUTCMonth() % (x1 - x0 < 400 ? 1 : 3) === 0 && t.getUTCMonth())
-      g.fillText(t.toISOString().slice(5, 7) + '/' + String(t.getUTCFullYear()).slice(2), X(d), H - B + 6); }
-  }
-
+  g.save(); g.beginPath(); g.rect(L, T, PW, PH); g.clip();
+  // bands
+  eps.forEach(e => {
+    const end = e.c || lastDay();
+    if (!e.swing) { g.fillStyle = e.open ? 'rgba(142,44,138,.16)' : 'rgba(233,162,59,.16)'; g.fillRect(X(e.b), T, X(end) - X(e.b), PH); }
+    g.fillStyle = e.open ? 'rgba(142,44,138,.28)' : 'rgba(200,66,59,.24)';
+    g.fillRect(X(e.a), T, Math.max(1, X(e.b) - X(e.a)), PH);
+  });
+  // grid
+  g.lineWidth = 1; g.strokeStyle = '#f2f1ec';
+  xt.forEach(([d]) => { g.beginPath(); g.moveTo(X(d), T); g.lineTo(X(d), T + PH); g.stroke(); });
+  g.strokeStyle = '#ecebe6';
+  yl.forEach(([v]) => { const y = Y(v); g.beginPath(); g.moveTo(L, y); g.lineTo(W - R, y); g.stroke(); });
   // 200-day average
   if (showMa) {
     const m = ma200(s); g.strokeStyle = '#9aa3b2'; g.lineWidth = 1.2; g.beginPath(); let on = false;
     for (let i = i0; i <= i1; i++) { if (m[i] == null) continue; const x = X(s.day[i]), y = Y(m[i]); on ? g.lineTo(x, y) : g.moveTo(x, y); on = true; }
     g.stroke();
   }
-  // price
-  g.strokeStyle = '#1f5fa8'; g.lineWidth = 1.5; g.beginPath();
+  // price: every close is a point of the line; up close every trading day also gets a dot
+  g.strokeStyle = '#1f5fa8'; g.lineWidth = pxDay > 3 ? 2 : 1.5; g.beginPath();
   for (let i = i0; i <= i1; i++) { const x = X(s.day[i]), y = Y(s.close[i]); i === i0 ? g.moveTo(x, y) : g.lineTo(x, y); }
   g.stroke();
-
-  // labels on the falls
-  g.font = '600 12px system-ui, sans-serif'; g.textBaseline = 'bottom'; let lastX = -1e9;
-  episodes(s).forEach(e => {
-    if (e.a < x0 || e.a > x1) return;
+  if (pxDay > 4) {
+    g.fillStyle = '#1f5fa8'; const r = pxDay > 10 ? 2.6 : 1.8;
+    for (let i = j0; i <= j1; i++) { g.beginPath(); g.arc(X(s.day[i]), Y(s.close[i]), r, 0, 7); g.fill(); }
+  }
+  // zoomed in: mark the peak where each fall started, and name the bands so a fall stays named when its low is off screen
+  if (view) {
+    if (x1 - x0 < 8 * 365) eps.forEach(e => {
+      const k = lowerBound(s.day, e.a); if (e.a < x0 || e.a > x1 || s.day[k] !== e.a) return;
+      const x = X(e.a), y = Y(s.close[k]);
+      g.fillStyle = e.open ? '#8e2c8a' : '#c8423b'; g.beginPath(); g.moveTo(x - 5, y - 13); g.lineTo(x + 5, y - 13); g.lineTo(x, y - 5); g.closePath(); g.fill();
+    });
+    g.font = '600 11.5px system-ui, sans-serif'; g.textBaseline = 'top'; g.textAlign = 'left';
+    const caption = (from, to, txt, col) => {
+      const a = Math.max(X(from), L), b = Math.min(X(to), W - R);
+      if (b - a > g.measureText(txt).width + 10) { g.fillStyle = col; g.fillText(txt, a + 5, T + 5); }
+    };
+    eps.forEach(e => {
+      const yr = e.f.peak_iso.slice(0, 4);
+      caption(e.a, e.b, (e.open ? 'current fall ' : yr + ' fall ') + e.f.fall_pct + ' %, peak to low', e.open ? '#8e2c8a' : '#c8423b');
+      if (!e.swing) caption(e.b, e.c || lastDay(), e.c ? 'recovery to the new high of ' + de(iso(e.c)) : 'not recovered yet', e.c ? '#9a6412' : '#8e2c8a');
+    });
+  }
+  // lows of the falls
+  g.font = '600 12px system-ui, sans-serif'; g.textBaseline = 'bottom'; g.textAlign = 'center'; let lastX = -1e9;
+  eps.forEach(e => {
+    if (e.b < x0 || e.b > x1) return;
     const x = X(e.b), y = Y(e.f.low_close_raw);
-    g.fillStyle = e.open ? '#8e2c8a' : '#c8423b'; g.textAlign = 'center';
+    g.fillStyle = e.open ? '#8e2c8a' : '#c8423b';
     g.beginPath(); g.arc(x, y, 3.5, 0, 7); g.fill();
     const lx = Math.min(Math.max(x, L + 24), W - R - 24);
     if (lx - lastX > 52) { g.fillText(e.f.fall_pct + ' %', lx, Math.min(y + 20, H - B - 2)); lastX = lx; }
   });
+  g.restore();
+
+  // axis labels
+  g.fillStyle = '#667085'; g.font = '12px system-ui, sans-serif';
+  g.textAlign = 'right'; g.textBaseline = 'middle';
+  yl.forEach(([v, txt]) => g.fillText('$' + txt, L - 6, Y(v)));
+  g.textAlign = 'center'; g.textBaseline = 'top';
+  xt.forEach(([d, txt]) => g.fillText(txt, Math.min(Math.max(X(d), L + 16), W - R - 16), H - B + 6));
+
+  // the visible period in words
+  const p0 = s.close[j0], p1 = s.close[j1];
+  document.getElementById('rinfo').textContent = `${de(iso(s.day[j0]))} to ${de(iso(s.day[j1]))} · ${j1 - j0 + 1} trading days · $${fmtP(p0)} → $${fmtP(p1)} (${pct(p1 / p0 - 1)})`;
+  drawNav();
+  if (lastHover && tip.style.display === 'block') hover(lastHover);
 }
 function niceStep(raw) { const p = 10 ** Math.floor(Math.log10(raw)), m = raw / p; return (m < 1.5 ? 1 : m < 3.5 ? 2 : m < 7.5 ? 5 : 10) * p; }
 
-cv.addEventListener('mousemove', ev => {
+/* ---------- values under the pointer ---------- */
+function hover(e) {
+  lastHover = e;
   if (!geo) return;
-  const r = cv.getBoundingClientRect(), mx = ev.clientX - r.left;
-  const d = geo.x0 + (mx - geo.L) / (geo.W - geo.L - geo.R) * (geo.x1 - geo.x0);
-  const s = cur; let lo = geo.i0, hi = geo.i1;
-  while (hi - lo > 1) { const m = (lo + hi) >> 1; s.day[m] < d ? (lo = m) : (hi = m); }
-  const i = Math.abs(s.day[lo] - d) < Math.abs(s.day[hi] - d) ? lo : hi;
-  let top = 0; for (let k = 0; k <= i; k++) top = Math.max(top, s.close[k]);
-  const dd = (s.close[i] / top - 1) * 100;
-  tip.innerHTML = `${de(iso(s.day[i]))} · $${fmt(s.close[i])}<br>${dd > -0.05 ? 'at an all-time high' : dd.toFixed(1) + ' % below the high so far'}`;
-  tip.style.display = 'block';
-  const tx = Math.min(mx + 12, r.width - tip.offsetWidth - 4);
-  tip.style.left = tx + 'px'; tip.style.top = Math.max(0, geo.Y(s.close[i]) - 46) + 'px';
+  const r = cv.getBoundingClientRect(), mx = e.clientX - r.left;
+  if (mx < geo.L || mx > geo.W - geo.R) return hideTip();
+  const s = cur, d = geo.x0 + (mx - geo.L) / (geo.W - geo.L - geo.R) * (geo.x1 - geo.x0);
+  let i = Math.min(Math.max(lowerBound(s.day, d), geo.j0), geo.j1);
+  if (i > geo.j0 && Math.abs(s.day[i - 1] - d) < Math.abs(s.day[i] - d)) i--;
+  const day = s.day[i], c = s.close[i], dd = (c / athOf(s)[i] - 1) * 100, m = ma200(s)[i];
+  const lines = [`<b>${WD[new Date(day * MS).getUTCDay()]} ${de(iso(day))} · $${fmtP(c)}</b>` + (i ? ` (${pct(c / s.close[i - 1] - 1)} on the day)` : '')];
+  lines.push(dd > -0.05 ? 'at an all-time high' : dd.toFixed(1) + ' % below the high so far');
+  if (m != null) lines.push(`200-day average $${fmtP(m)}, price ${pct(c / m - 1)} from it`);
+  const ep = episodes(s).find(x => day >= x.a && day <= (x.swing ? x.b : (x.c || lastDay())));
+  if (ep) lines.push(`${ep.f.peak_iso.slice(0, 4)} fall (${ep.f.fall_pct} %): ` + (day <= ep.b ? 'peak to low' : ep.c ? 'recovery to the new high' : 'not recovered yet'));
+  tip.innerHTML = lines.join('<br>');
+  tip.style.display = xh.style.display = dot.style.display = 'block';
+  const x = geo.X(day), y = geo.Y(c);
+  xh.style.left = x + 'px'; dot.style.left = x + 'px'; dot.style.top = y + 'px';
+  tip.style.left = Math.max(0, x + 14 + tip.offsetWidth > r.width ? x - 14 - tip.offsetWidth : x + 14) + 'px';
+  tip.style.top = Math.max(0, Math.min(y - 60, r.height - geo.B - tip.offsetHeight)) + 'px';
+}
+function hideTip() { lastHover = null; tip.style.display = xh.style.display = dot.style.display = 'none'; }
+
+/* ---------- zoom and move: wheel, drag, pinch, keys ---------- */
+const ptrs = new Map(); let drag = null, pinch = null, moved = 0;
+cv.addEventListener('pointerdown', e => {
+  if (e.pointerType === 'mouse' && e.button !== 0) return;
+  cv.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, e.clientX);
+  if (ptrs.size === 1) { drag = { x: e.clientX, v: curView() }; moved = 0; }
+  else if (ptrs.size === 2) { const [p, q] = [...ptrs.values()]; pinch = { dist: Math.max(20, Math.abs(p - q)), mid: dayAt((p + q) / 2), v: curView() }; drag = null; moved = 99; }
+  cv.classList.add('drag');
 });
-cv.addEventListener('mouseleave', () => tip.style.display = 'none');
-cv.addEventListener('dblclick', () => zoom('all'));
+cv.addEventListener('pointermove', e => {
+  if (!ptrs.has(e.pointerId)) { if (e.pointerType === 'mouse') hover(e); return; }
+  ptrs.set(e.pointerId, e.clientX);
+  if (pinch && ptrs.size >= 2) {
+    const [p, q] = [...ptrs.values()], f = pinch.dist / Math.max(20, Math.abs(p - q)), [a, b] = pinch.v, d = pinch.mid;
+    setView([d - (d - a) * f, d + (b - d) * f]); hideTip();
+  } else if (drag) {
+    moved = Math.max(moved, Math.abs(e.clientX - drag.x));
+    if (moved < 4) return;
+    const [a, b] = drag.v, dd = (e.clientX - drag.x) / (cv.getBoundingClientRect().width - PL - PR) * (b - a);
+    if (view || drag.v !== null) setView([a - dd, b - dd]);
+    hideTip();
+  }
+});
+function ptrEnd(e) {
+  if (!ptrs.has(e.pointerId)) return;
+  ptrs.delete(e.pointerId);
+  if (e.type === 'pointerup' && e.pointerType !== 'mouse' && moved < 6 && !ptrs.size) hover(e);   // a tap shows the values
+  if (ptrs.size < 2) pinch = null;
+  if (ptrs.size === 1) { const [x] = [...ptrs.values()]; drag = { x, v: curView() }; }
+  if (!ptrs.size) { drag = null; cv.classList.remove('drag'); }
+}
+cv.addEventListener('pointerup', ptrEnd);
+cv.addEventListener('pointercancel', ptrEnd);
+cv.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse' && !ptrs.size) hideTip(); });
+cv.addEventListener('wheel', e => {
+  e.preventDefault();
+  const k = e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1, dx = e.deltaX * k, dy = e.deltaY * k;
+  if (Math.abs(dx) > Math.abs(dy)) { const [a, b] = curView(); if (view) { const dd = dx / (cv.getBoundingClientRect().width - PL - PR) * (b - a); setView([a + dd, b + dd]); } }
+  else zoomAt(Math.exp(dy * 0.002), dayAt(e.clientX));
+  lastHover = e;
+}, { passive: false });
+cv.addEventListener('dblclick', () => setView(null));
+cv.addEventListener('keydown', e => {
+  const [a, b] = curView(), s = b - a, m = (a + b) / 2;
+  if (e.key === 'ArrowLeft') setView([a - s * 0.2, b - s * 0.2]);
+  else if (e.key === 'ArrowRight') setView([a + s * 0.2, b + s * 0.2]);
+  else if (e.key === '+' || e.key === '=') zoomAt(0.7, view ? m : b);
+  else if (e.key === '-' || e.key === '_') zoomAt(1 / 0.7, m);
+  else if (e.key === '0' || e.key === 'Escape' || e.key === 'Home') setView(null);
+  else return;
+  e.preventDefault();
+});
+
+/* ---------- overview strip: the whole history with the visible window ---------- */
+function drawNav() {
+  const s = cur, dpr = window.devicePixelRatio || 1, W = nav.clientWidth, H = nav.clientHeight;
+  nav.width = W * dpr; nav.height = H * dpr;
+  const g = nav.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+  const a = firstDay(), b = lastDay(), PW = W - PL - PR, X = d => PL + (d - a) / (b - a) * PW;
+  let lo = Infinity, hi = -Infinity; s.close.forEach(v => { lo = Math.min(lo, v); hi = Math.max(hi, v); });
+  const l0 = Math.log10(lo), l1 = Math.log10(hi), Y = v => 4 + (1 - (Math.log10(v) - l0) / (l1 - l0)) * (H - 16);
+  g.fillStyle = '#faf9f6'; g.fillRect(PL, 0, PW, H);
+  episodes(s).forEach(e => { g.fillStyle = e.open ? 'rgba(142,44,138,.25)' : 'rgba(200,66,59,.22)'; g.fillRect(X(e.a), 0, Math.max(1, X(e.b) - X(e.a)), H); });
+  g.strokeStyle = '#1f5fa8'; g.lineWidth = 1; g.beginPath();
+  s.day.forEach((d, i) => { const x = X(d), y = Y(s.close[i]); i ? g.lineTo(x, y) : g.moveTo(x, y); });
+  g.stroke();
+  g.fillStyle = '#667085'; g.font = '10.5px system-ui, sans-serif'; g.textBaseline = 'bottom'; g.textAlign = 'left';
+  const every = (b - a) / 365.25 > 30 ? 10 : 5;
+  for (let y = new Date(a * MS).getUTCFullYear() + 1; y <= new Date(b * MS).getUTCFullYear(); y++) {
+    if (y % every) continue; const x = X(Date.UTC(y, 0, 1) / MS); g.fillRect(x, H - 9, 1, 9); g.fillText(y, x + 3, H - 1);
+  }
+  const [v0, v1] = curView(), xa = Math.max(PL, X(v0)), xb = Math.min(W - PR, X(v1));
+  if (view) {
+    g.fillStyle = 'rgba(246,245,241,.75)'; g.fillRect(PL, 0, xa - PL, H); g.fillRect(xb, 0, W - PR - xb, H);
+    g.strokeStyle = '#1f5fa8'; g.lineWidth = 1.5; g.strokeRect(xa + 0.75, 0.75, Math.max(2, xb - xa - 1.5), H - 1.5);
+    g.fillStyle = '#1f5fa8'; [xa, xb].forEach(x => g.fillRect(x - 2, H / 2 - 9, 4, 18));
+  }
+  g.strokeStyle = '#e3e1da'; g.lineWidth = 1; g.strokeRect(PL + 0.5, 0.5, PW - 1, H - 1);
+  navGeo = { a, b, xa, xb, PW };
+}
+let navDrag = null;
+const navDay = clientX => navGeo.a + (clientX - nav.getBoundingClientRect().left - PL) / navGeo.PW * (navGeo.b - navGeo.a);
+function navKind(clientX) {
+  if (!view) return 'new';
+  const mx = clientX - nav.getBoundingClientRect().left;
+  if (Math.abs(mx - navGeo.xa) <= 8) return 'left';
+  if (Math.abs(mx - navGeo.xb) <= 8) return 'right';
+  return mx > navGeo.xa && mx < navGeo.xb ? 'move' : 'new';
+}
+nav.addEventListener('pointerdown', e => {
+  if (!navGeo || (e.pointerType === 'mouse' && e.button !== 0)) return;
+  nav.setPointerCapture(e.pointerId);
+  navDrag = { kind: navKind(e.clientX), d: navDay(e.clientX), v: curView(), moved: false };
+});
+nav.addEventListener('pointermove', e => {
+  if (!navGeo) return;
+  if (!navDrag) { nav.style.cursor = { left: 'ew-resize', right: 'ew-resize', move: 'grab', new: 'crosshair' }[navKind(e.clientX)]; return; }
+  const d = navDay(e.clientX), dd = d - navDrag.d, [a, b] = navDrag.v;
+  if (Math.abs(dd) / (navGeo.b - navGeo.a) * navGeo.PW > 3) navDrag.moved = true;
+  if (!navDrag.moved) return;
+  const k = navDrag.kind;
+  if (k === 'move') setView([a + dd, b + dd]);
+  else if (k === 'left') setView([Math.max(firstDay() - EDGE, Math.min(a + dd, b - MIN_SPAN)), b]);
+  else if (k === 'right') setView([a, Math.min(lastDay() + EDGE, Math.max(b + dd, a + MIN_SPAN))]);
+  else setView([Math.min(navDrag.d, d), Math.max(navDrag.d, d)]);
+});
+nav.addEventListener('pointerup', () => {
+  if (navDrag && !navDrag.moved && (navDrag.kind === 'new' || navDrag.kind === 'move')) {   // a click centres the window there
+    const [a, b] = curView(), span = view ? b - a : 365.25;
+    setView([navDrag.d - span / 2, navDrag.d + span / 2]);
+  }
+  navDrag = null;
+});
+nav.addEventListener('pointercancel', () => { navDrag = null; });
+
 window.addEventListener('resize', () => cur && draw());
 window.addEventListener('hashchange', () => show(location.hash.slice(1).toUpperCase()));
 show(location.hash.slice(1).toUpperCase() || 'NVDA');
